@@ -871,6 +871,41 @@ BOOST_AUTO_TEST_CASE( test_ObservationsFiltering )
     simulatedObservations->removeSingleObservationSets( indexSetToRemove );
     BOOST_CHECK( simulatedObservations->getSingleObservationSets( observationParser( angular_position ) ).size( ) == 1 );
 
+    // Test residual filtering with opposite condition on multi-component observable: only observations for which
+    // all components are within the cut-off value should be removed (issue #1084)
+    std::shared_ptr< SingleObservationSet<> > angularPositionSet =
+            simulatedObservations->getSingleObservationSets( observationParser( angular_position ) ).at( 0 );
+    unsigned int nbAngularPositions = angularPositionSet->getNumberOfObservables( );
+    std::vector< Eigen::VectorXd > angularResiduals;
+    unsigned int nbSmallAngularResiduals = 0;
+    for( unsigned int i = 0; i < nbAngularPositions; i++ )
+    {
+        // Cycle through: both components large, only first component large, both components small
+        Eigen::VectorXd currentResidual = ( residualCutOffValue - 0.05 ) * Eigen::Vector2d::Ones( );
+        if( i % 3 != 2 )
+        {
+            currentResidual[ 0 ] = residualCutOffValue + 0.05;
+        }
+        else
+        {
+            nbSmallAngularResiduals++;
+        }
+        if( i % 3 == 0 )
+        {
+            currentResidual[ 1 ] = residualCutOffValue + 0.05;
+        }
+        angularResiduals.push_back( currentResidual );
+    }
+    angularPositionSet->setResiduals( angularResiduals );
+
+    std::map< std::shared_ptr< ObservationCollectionParser >, std::shared_ptr< ObservationFilterBase > > oppositeResidualFilter = {
+        { observationParser( angular_position ), observationFilter( residual_filtering, residualCutOffValue, true, true ) }
+    };
+    simulatedObservations->filterObservations( oppositeResidualFilter );
+
+    BOOST_CHECK( angularPositionSet->getNumberOfObservables( ) == nbAngularPositions - nbSmallAngularResiduals );
+    BOOST_CHECK( angularPositionSet->getNumberOfFilteredObservations( ) == nbSmallAngularResiduals );
+
     // Retrieve elevation angles before filtering
     std::shared_ptr< ObservationDependentVariableSettings > elevationAngleSettings = elevationAngleDependentVariable( );
     std::vector< Eigen::MatrixXd > originalElevationAngles =
@@ -1003,6 +1038,37 @@ BOOST_AUTO_TEST_CASE( test_ObservationsSplitting )
         }
     }
     BOOST_CHECK( ( splitObsSets.at( 1 )->getObservationTimes( ).at( 0 ) - splitObsSets.at( 0 )->getObservationTimes( ).back( ) ) > 1500.0 );
+}
+
+// Check that setting a reference point for a subset of the observation sets keeps the other sets (issue #1169)
+BOOST_AUTO_TEST_CASE( test_SetReferencePointWithParser )
+{
+    std::vector< LinkEnds > stationReceiverLinkEnds;
+    std::vector< LinkEnds > stationTransmitterLinkEnds;
+    std::map< ObservableType, double > obsStartTimes;
+    std::map< ObservableType, std::vector< double > > baseTimeList;
+    SystemOfBodies bodies;
+    std::shared_ptr< ObservationCollection< double, double > > observations = setUpObservationCollectionToTest(
+            1.0E7, 3, 300, 20.0, stationReceiverLinkEnds, stationTransmitterLinkEnds, obsStartTimes, baseTimeList, bodies );
+
+    const unsigned int numberOfSets = observations->getSingleObservationSets( ).size( );
+    const int numberOfObservables = observations->getTotalObservableSize( );
+
+    // Set different antennas for two subsets of the observations
+    observations->setReferencePoint(
+            bodies, Eigen::Vector3d::UnitX( ), "HGA", "Vehicle", receiver, observationParser( stationTransmitterLinkEnds[ 0 ] ) );
+    observations->setReferencePoint(
+            bodies, Eigen::Vector3d::UnitY( ), "LGA", "Vehicle", transmitter, observationParser( stationReceiverLinkEnds[ 1 ] ) );
+
+    BOOST_CHECK_EQUAL( observations->getSingleObservationSets( ).size( ), numberOfSets );
+    BOOST_CHECK_EQUAL( observations->getTotalObservableSize( ), numberOfObservables );
+
+    LinkEnds hgaLinkEnds = stationTransmitterLinkEnds[ 0 ];
+    hgaLinkEnds[ receiver ] = LinkEndId( "Vehicle", "HGA" );
+    LinkEnds lgaLinkEnds = stationReceiverLinkEnds[ 1 ];
+    lgaLinkEnds[ transmitter ] = LinkEndId( "Vehicle", "LGA" );
+    BOOST_CHECK_EQUAL( observations->getSingleObservationSets( observationParser( hgaLinkEnds ) ).size( ), 1u );
+    BOOST_CHECK_EQUAL( observations->getSingleObservationSets( observationParser( lgaLinkEnds ) ).size( ), 2u );
 }
 
 BOOST_AUTO_TEST_CASE( testSingleObservationSetConstructorOrdersObservationsAndMetadata )
