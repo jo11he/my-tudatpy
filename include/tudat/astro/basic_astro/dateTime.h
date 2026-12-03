@@ -33,10 +33,17 @@ TimeType timeFromDecomposedDateTime( const int year,
 {
     int daysSinceJ2000 = julianDayNumberFromDate( year, month, day ) - basic_astrodynamics::JULIAN_DAY_ON_J2000_INT;
 
-    // any normalization period: whole days in periods, the rest (from noon) in seconds; the Time constructor normalizes
-    int fullPeriods = daysSinceJ2000 * TIME_NORMALIZATION_TERMS_PER_DAY;
+    // any normalization period: whole periods (integer) from days, hours and minutes, so that only the remainder (< one
+    // period) and the seconds go into the long double; for 3600 s this is identical to the original hour + seconds split
+    int wholeSecondsFromNoon = ( hour - 12 ) * 3600 + minutes * 60;
+    int periodsFromNoon = wholeSecondsFromNoon / TIME_NORMALIZATION_INTEGER_TERM;
+    if( wholeSecondsFromNoon % TIME_NORMALIZATION_INTEGER_TERM < 0 )
+    {
+        periodsFromNoon -= 1;
+    }
+    int fullPeriods = daysSinceJ2000 * TIME_NORMALIZATION_TERMS_PER_DAY + periodsFromNoon;
     long double secondsIntoFullPeriod =
-            static_cast< long double >( hour - 12 ) * 3600.0L + static_cast< long double >( minutes ) * 60.0L + seconds;
+            static_cast< long double >( wholeSecondsFromNoon - periodsFromNoon * TIME_NORMALIZATION_INTEGER_TERM ) + seconds;
     return static_cast< TimeType >( Time( fullPeriods, secondsIntoFullPeriod ) );
 }
 
@@ -353,11 +360,15 @@ public:
 
         basic_astrodynamics::convertShiftedJulianDayToCalendarDate< int >( fullDaysSinceMidnightJD0, day, month, year );
 
-        // any normalization period: hour, minute and seconds from the seconds since midnight
-        long double secondsOfDay = time.secondsSinceMidnight( );
-        int hour = static_cast< int >( std::floor( secondsOfDay / 3600.0L ) );
-        int minute = static_cast< int >( std::floor( ( secondsOfDay - 3600.0L * static_cast< long double >( hour ) ) / 60.0L ) );
-        long double seconds = secondsOfDay - 3600.0L * static_cast< long double >( hour ) - 60.0L * static_cast< long double >( minute );
+        // any normalization period: hour and minute from the whole seconds since midnight (integer), the fraction of a second
+        // from the seconds into the period, so that no long double larger than one period is formed
+        long double secondsIntoFullPeriod = time.getSecondsIntoFullPeriod( );
+        int wholeSecondsIntoFullPeriod = static_cast< int >( std::floor( secondsIntoFullPeriod ) );
+        int wholeSecondsOfDay = time.fullPeriodsSinceMidnight( ) * TIME_NORMALIZATION_INTEGER_TERM + wholeSecondsIntoFullPeriod;
+        int hour = wholeSecondsOfDay / 3600;
+        int minute = ( wholeSecondsOfDay % 3600 ) / 60;
+        long double seconds = static_cast< long double >( wholeSecondsOfDay % 60 ) +
+                ( secondsIntoFullPeriod - static_cast< long double >( wholeSecondsIntoFullPeriod ) );
 
         // Leap-second epochs are normalized to the next day by the Time type; restore a 23:59:60 <= s < 61 representation here.
         if( hour == 0 && minute == 0 )
