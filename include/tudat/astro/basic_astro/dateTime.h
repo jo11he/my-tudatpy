@@ -33,14 +33,10 @@ TimeType timeFromDecomposedDateTime( const int year,
 {
     int daysSinceJ2000 = julianDayNumberFromDate( year, month, day ) - basic_astrodynamics::JULIAN_DAY_ON_J2000_INT;
 
-    if( TIME_NORMALIZATION_INTEGER_TERM != 3600 )
-    {
-        throw std::runtime_error( "Error when getting time from decomposed date time; normalization period has been changed!" );
-    }
-    long double secondsIntoCurrentHour = static_cast< long double >( minutes ) * 60.0L + seconds;
-
-    int fullPeriods = daysSinceJ2000 * TIME_NORMALIZATION_TERMS_PER_DAY + ( hour - 12 );
-    long double secondsIntoFullPeriod = secondsIntoCurrentHour;
+    // any normalization period: whole days in periods, the rest (from noon) in seconds; the Time constructor normalizes
+    int fullPeriods = daysSinceJ2000 * TIME_NORMALIZATION_TERMS_PER_DAY;
+    long double secondsIntoFullPeriod =
+            static_cast< long double >( hour - 12 ) * 3600.0L + static_cast< long double >( minutes ) * 60.0L + seconds;
     return static_cast< TimeType >( Time( fullPeriods, secondsIntoFullPeriod ) );
 }
 
@@ -357,14 +353,11 @@ public:
 
         basic_astrodynamics::convertShiftedJulianDayToCalendarDate< int >( fullDaysSinceMidnightJD0, day, month, year );
 
-        if( TIME_NORMALIZATION_INTEGER_TERM != 3600 )
-        {
-            throw std::runtime_error( "Error, Time to calendar date only implemented for normalization term of 3600 s" );
-        }
-        int hour = time.fullPeriodsSinceMidnight( );
-        int minute = std::floor( time.getSecondsIntoFullPeriod( ) / 60.0L );
-
-        long double seconds = time.getSecondsIntoFullPeriod( ) - static_cast< long double >( 60 * minute );
+        // any normalization period: hour, minute and seconds from the seconds since midnight
+        long double secondsOfDay = time.secondsSinceMidnight( );
+        int hour = static_cast< int >( std::floor( secondsOfDay / 3600.0L ) );
+        int minute = static_cast< int >( std::floor( ( secondsOfDay - 3600.0L * static_cast< long double >( hour ) ) / 60.0L ) );
+        long double seconds = secondsOfDay - 3600.0L * static_cast< long double >( hour ) - 60.0L * static_cast< long double >( minute );
 
         // Leap-second epochs are normalized to the next day by the Time type; restore a 23:59:60 <= s < 61 representation here.
         if( hour == 0 && minute == 0 )
