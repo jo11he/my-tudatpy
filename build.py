@@ -112,6 +112,15 @@ class BuildParser(argparse.ArgumentParser):
             help="Build with Mars Climate Database support [Default: False]",
         )
         cmake_group.add_argument(
+            "--long-double-state",
+            dest="long_double_state",
+            action="store_true",
+            help=(
+                "Use long double as state scalar type (defines "
+                "TUDATPY_LONG_DOUBLE_STATE). Linux only. [Default: False]"
+            ),
+        )
+        cmake_group.add_argument(
             "--profiling",
             dest="build_with_profiling_symbols",
             action="store_true",
@@ -1243,6 +1252,13 @@ class Builder:
         else:
             self.build_github_actions = "OFF"
 
+        # long double is 64-bit on macOS arm64 and MSVC, so the flag would be pointless there
+        if self.args.long_double_state and platform != "linux":
+            raise SystemExit(
+                f"--long-double-state is only supported on Linux (platform: {platform}). "
+                "long double has no extra precision on this platform."
+            )
+
         return None
 
     @contextmanager
@@ -1359,6 +1375,14 @@ class Builder:
                     f"-DTUDAT_BUILD_GITHUB_ACTIONS={self.build_github_actions}",
                     f"-DTUDAT_BUILD_WITH_PROFILING_SYMBOLS={'ON' if self.args.build_with_profiling_symbols else 'OFF'}",
                 ]
+
+                # Long double state: append define, keeping conda's CXXFLAGS
+                # (an explicit CMAKE_CXX_FLAGS would otherwise replace them)
+                if self.args.long_double_state:
+                    cxx_flags = os.environ.get("CXXFLAGS", "")
+                    cmake_command.append(
+                        f"-DCMAKE_CXX_FLAGS={cxx_flags} -DTUDATPY_LONG_DOUBLE_STATE".strip()
+                    )
 
                 # Add Fortran compiler path if building with MCD
                 if self.args.build_with_mcd:
